@@ -1,0 +1,17 @@
+{
+  "timeoutMs": 2000,
+  "retryCount": 2,
+  "currency": "RUB",
+
+  "providers": [
+    { "id": "provider-a", "url": "http://localhost:8085/provider-a/offers" },
+    { "id": "provider-b", "url": "http://localhost:8085/provider-b/offers" },
+    { "id": "provider-c", "url": "http://localhost:8085/provider-c/offers" }
+  ],
+
+  "products": [
+    { "id": "headphones-x", "targetPriceMinor": 700000 },
+    { "id": "laptop-pro", "targetPriceMinor": 12000000 },
+    { "id": "coffee-machine", "targetPriceMinor": 3500000 }
+  ]
+}
