@@ -1,9 +1,20 @@
 package academy.dealradar;
 
+import academy.dealradar.cli.DealRadarCommand;
+import academy.dealradar.config.JsonConfigLoader;
+import academy.dealradar.exception.UserInputException;
+import academy.dealradar.provider.ProviderAAdapter;
+import academy.dealradar.provider.ProviderHttpClient;
+import academy.dealradar.service.DealRadarService;
+import academy.dealradar.service.OfferSelector;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
+import java.net.http.HttpClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import picocli.CommandLine;
 
-/** Точка входа в Deal Radar. */
+/** Создаёт компоненты приложения и запускает обработку CLI. */
 public final class Main {
 
     private static final Logger LOG = LoggerFactory.getLogger(Main.class);
@@ -11,10 +22,46 @@ public final class Main {
     private Main() {}
 
     public static void main(String[] args) {
-        LOG.debug("Аргументы запуска: {}", String.join(" ", args));
+        int exitCode;
 
-        // TODO: разобрать параметры, опросить провайдеров, выбрать лучшее предложение.
-        System.out.println("Deal Radar — шаблон проекта Т-Академии.");
-        System.out.println("Ничего ещё не реализовано. Начни с README.");
+        try (HttpClient httpClient = HttpClient.newHttpClient()) {
+            CommandLine commandLine = createCommandLine(httpClient);
+            exitCode = commandLine.execute(args);
+        }
+
+        System.exit(exitCode);
+    }
+
+    private static CommandLine createCommandLine(HttpClient httpClient) {
+        ObjectMapper objectMapper = new ObjectMapper();
+
+        JsonConfigLoader configLoader = new JsonConfigLoader(objectMapper);
+        ProviderHttpClient providerHttpClient = new ProviderHttpClient(httpClient);
+        ProviderAAdapter providerAdapter = new ProviderAAdapter(objectMapper);
+        OfferSelector offerSelector = new OfferSelector();
+
+        DealRadarService service =
+                new DealRadarService(configLoader, providerHttpClient, providerAdapter, offerSelector);
+
+        CommandLine commandLine = new CommandLine(new DealRadarCommand(service));
+
+        commandLine.setExecutionExceptionHandler((exception, currentCommand, parseResult) -> {
+            if (exception instanceof UserInputException || exception instanceof IOException) {
+                var errorOutput = currentCommand.getErr();
+                errorOutput.println("Error: " + exception.getMessage());
+                errorOutput.flush();
+
+                LOG.debug("Application command failed", exception);
+
+                return exception instanceof UserInputException
+                        ? CommandLine.ExitCode.USAGE
+                        : CommandLine.ExitCode.SOFTWARE;
+            }
+
+            LOG.error("Unexpected application error", exception);
+            return CommandLine.ExitCode.SOFTWARE;
+        });
+
+        return commandLine;
     }
 }
