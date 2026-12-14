@@ -24,6 +24,7 @@ import java.net.http.HttpClient;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -110,14 +111,18 @@ class ConfigAndProviderTest {
             DealRadarService service = new DealRadarService(
                     new JsonConfigLoader(objectMapper),
                     new ProviderHttpClient(httpClient),
-                    new ProviderAAdapter(objectMapper),
+                    Map.of("provider-a", new ProviderAAdapter(objectMapper)),
                     new OfferSelector());
 
-            var result = service.findBest(configPath, "headphones-x");
+            var result = service.checkProduct(configPath, "headphones-x");
 
-            assertTrue(result.isPresent(), "Expected an offer from provider-a");
+            assertTrue(result.isSuccessful());
+            assertTrue(result.providerErrors().isEmpty());
+            assertEquals(1, result.successfulProviderCount());
+            assertEquals(1, result.offers().size());
+            assertTrue(result.bestOffer().isPresent(), "Expected an offer from provider-a");
 
-            Offer offer = result.orElseThrow();
+            Offer offer = result.bestOffer().orElseThrow();
 
             assertEquals("headphones-x", offer.productId());
             assertEquals("provider-a", offer.providerId());

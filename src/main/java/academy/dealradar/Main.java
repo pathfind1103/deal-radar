@@ -4,12 +4,16 @@ import academy.dealradar.cli.DealRadarCommand;
 import academy.dealradar.config.JsonConfigLoader;
 import academy.dealradar.exception.UserInputException;
 import academy.dealradar.provider.ProviderAAdapter;
+import academy.dealradar.provider.ProviderAdapter;
+import academy.dealradar.provider.ProviderBAdapter;
+import academy.dealradar.provider.ProviderCAdapter;
 import academy.dealradar.provider.ProviderHttpClient;
 import academy.dealradar.service.DealRadarService;
 import academy.dealradar.service.OfferSelector;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.net.http.HttpClient;
+import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import picocli.CommandLine;
@@ -37,11 +41,15 @@ public final class Main {
 
         JsonConfigLoader configLoader = new JsonConfigLoader(objectMapper);
         ProviderHttpClient providerHttpClient = new ProviderHttpClient(httpClient);
-        ProviderAAdapter providerAdapter = new ProviderAAdapter(objectMapper);
+        Map<String, ProviderAdapter> providerAdapters = Map.of(
+                "provider-a", new ProviderAAdapter(objectMapper),
+                "provider-b", new ProviderBAdapter(objectMapper),
+                "provider-c", new ProviderCAdapter(objectMapper));
+
         OfferSelector offerSelector = new OfferSelector();
 
         DealRadarService service =
-                new DealRadarService(configLoader, providerHttpClient, providerAdapter, offerSelector);
+                new DealRadarService(configLoader, providerHttpClient, providerAdapters, offerSelector);
 
         CommandLine commandLine = new CommandLine(new DealRadarCommand(service));
 

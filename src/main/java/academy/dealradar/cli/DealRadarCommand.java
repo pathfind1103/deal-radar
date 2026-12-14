@@ -2,6 +2,8 @@ package academy.dealradar.cli;
 
 import academy.dealradar.exception.UserInputException;
 import academy.dealradar.model.Offer;
+import academy.dealradar.model.ProductCheckResult;
+import academy.dealradar.model.ProviderError;
 import academy.dealradar.service.DealRadarService;
 import java.io.IOException;
 import java.io.PrintWriter;
@@ -57,8 +59,28 @@ public class DealRadarCommand implements Callable<Integer> {
             throw new UserInputException("Options --config and --product are required");
         }
 
-        Optional<Offer> bestOffer = service.findBest(path, requestedProductId);
+        ProductCheckResult result = service.checkProduct(path, requestedProductId);
+
         PrintWriter output = commandSpec.commandLine().getOut();
+        PrintWriter errorOutput = commandSpec.commandLine().getErr();
+
+        for (ProviderError error : result.providerErrors()) {
+            errorOutput.printf("Ошибка провайдера '%s': %s%n", error.providerId(), error.message());
+        }
+
+        errorOutput.flush();
+
+        if (!result.isSuccessful()) {
+            errorOutput.printf(
+                    "Не удалось получить данные ни от одного провайдера для товара '%s'.%n", requestedProductId);
+            errorOutput.flush();
+
+            return CommandLine.ExitCode.SOFTWARE;
+        }
+
+        output.printf("Успешно обработано провайдеров: %d%n", result.successfulProviderCount());
+
+        Optional<Offer> bestOffer = result.bestOffer();
 
         if (bestOffer.isPresent()) {
             printOffer(output, bestOffer.get());

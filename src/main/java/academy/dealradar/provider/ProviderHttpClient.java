@@ -11,10 +11,14 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import org.jspecify.annotations.Nullable;
 
-/** Выполняет HTTP-запросы к провайдерам и возвращает тело успешного ответа. */
+/** Выполняет HTTP-запросы к провайдерам с ограниченным числом повторов. */
 public class ProviderHttpClient {
+
     private static final int HTTP_SUCCESS_MIN = 200;
     private static final int HTTP_SUCCESS_MAX = 299;
+    private static final int HTTP_TOO_MANY_REQUESTS = 429;
+    private static final int HTTP_SERVER_ERROR_MIN = 500;
+    private static final int HTTP_SERVER_ERROR_MAX = 599;
 
     private final HttpClient httpClient;
 
@@ -26,7 +30,43 @@ public class ProviderHttpClient {
         this.httpClient = httpClient;
     }
 
-    public String fetchOffers(ProviderConfig provider, String productId, long timeoutMs) throws IOException {
+    public String fetchOffers(ProviderConfig provider, String productId, long timeoutMs, int retryCount)
+            throws IOException {
+
+        validateArguments(provider, productId, timeoutMs, retryCount);
+
+        URI uri = buildRequestUri(provider.url(), productId);
+
+        HttpRequest request = HttpRequest.newBuilder(uri)
+                .timeout(Duration.ofMillis(timeoutMs))
+                .header("Accept", "application/json")
+                .GET()
+                .build();
+
+        int retriesRemaining = retryCount;
+
+        while (true) {
+            if (Thread.currentThread().isInterrupted()) {
+                throw new IOException("Request to provider '%s' was interrupted".formatted(provider.id()));
+            }
+
+            HttpResponse<String> response = sendRequest(request, provider.id());
+            int status = response.statusCode();
+
+            if (status >= HTTP_SUCCESS_MIN && status <= HTTP_SUCCESS_MAX) {
+                return response.body();
+            }
+
+            if (!isRetryableStatus(status) || retriesRemaining == 0) {
+                throw new IOException("Provider '%s' returned HTTP %d".formatted(provider.id(), status));
+            }
+
+            retriesRemaining--;
+        }
+    }
+
+    private static void validateArguments(ProviderConfig provider, String productId, long timeoutMs, int retryCount) {
+
         if (provider == null) {
             throw new IllegalArgumentException("Provider must not be null");
         }
@@ -39,33 +79,25 @@ public class ProviderHttpClient {
             throw new IllegalArgumentException("timeoutMs must be greater than zero");
         }
 
-        URI uri = buildRequestUri(provider.url(), productId);
+        if (retryCount < 0) {
+            throw new IllegalArgumentException("retryCount must not be negative");
+        }
+    }
 
-        HttpRequest request = HttpRequest.newBuilder(uri)
-                .timeout(Duration.ofMillis(timeoutMs))
-                .header("Accept", "application/json")
-                .GET()
-                .build();
-
-        HttpResponse<String> response;
-
+    private HttpResponse<String> sendRequest(HttpRequest request, String providerId) throws IOException {
         try {
-            response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            return httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
-            throw new IOException("Request to provider '%s' was interrupted".formatted(provider.id()), exception);
+            throw new IOException("Request to provider '%s' was interrupted".formatted(providerId), exception);
         } catch (IOException exception) {
             throw new IOException(
-                    "Request to provider '%s' failed: %s".formatted(provider.id(), exception.getMessage()), exception);
+                    "Request to provider '%s' failed: %s".formatted(providerId, exception.getMessage()), exception);
         }
+    }
 
-        int status = response.statusCode();
-
-        if (status < HTTP_SUCCESS_MIN || status > HTTP_SUCCESS_MAX) {
-            throw new IOException("Provider '%s' returned HTTP %d".formatted(provider.id(), status));
-        }
-
-        return response.body();
+    private static boolean isRetryableStatus(int status) {
+        return status == HTTP_TOO_MANY_REQUESTS || (status >= HTTP_SERVER_ERROR_MIN && status <= HTTP_SERVER_ERROR_MAX);
     }
 
     private static URI buildRequestUri(URI baseUri, String productId) {
