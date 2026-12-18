@@ -7,8 +7,13 @@ import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.jspecify.annotations.Nullable;
 
 /** Выполняет HTTP-запросы к провайдерам с ограниченным числом повторов. */
@@ -50,7 +55,7 @@ public class ProviderHttpClient {
                 throw new IOException("Request to provider '%s' was interrupted".formatted(provider.id()));
             }
 
-            HttpResponse<String> response = sendRequest(request, provider.id());
+            HttpResponse<String> response = sendRequest(request, provider.id(), timeoutMs);
             int status = response.statusCode();
 
             if (status >= HTTP_SUCCESS_MIN && status <= HTTP_SUCCESS_MAX) {
@@ -84,15 +89,42 @@ public class ProviderHttpClient {
         }
     }
 
-    private HttpResponse<String> sendRequest(HttpRequest request, String providerId) throws IOException {
+    private HttpResponse<String> sendRequest(HttpRequest request, String providerId, long timeoutMs)
+            throws IOException {
+
+        CompletableFuture<HttpResponse<String>> future =
+                httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+
         try {
-            return httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            return future.get(timeoutMs, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException exception) {
+            future.cancel(true);
+
+            throw new HttpTimeoutException(
+                    "Request to provider '%s' timed out after %d ms".formatted(providerId, timeoutMs));
         } catch (InterruptedException exception) {
+            future.cancel(true);
             Thread.currentThread().interrupt();
+
             throw new IOException("Request to provider '%s' was interrupted".formatted(providerId), exception);
-        } catch (IOException exception) {
-            throw new IOException(
-                    "Request to provider '%s' failed: %s".formatted(providerId, exception.getMessage()), exception);
+        } catch (ExecutionException exception) {
+            Throwable cause = exception.getCause();
+
+            if (cause instanceof IOException ioException) {
+                throw new IOException(
+                        "Request to provider '%s' failed: %s".formatted(providerId, ioException.getMessage()),
+                        ioException);
+            }
+
+            if (cause instanceof RuntimeException runtimeException) {
+                throw runtimeException;
+            }
+
+            if (cause instanceof Error error) {
+                throw error;
+            }
+
+            throw new IllegalStateException("Unexpected HTTP failure for provider '%s'".formatted(providerId), cause);
         }
     }
 

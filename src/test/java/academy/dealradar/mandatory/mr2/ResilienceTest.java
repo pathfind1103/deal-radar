@@ -226,6 +226,61 @@ class ResilienceTest {
         assertEquals("provider-a", result.bestOffer().orElseThrow().providerId());
     }
 
+    @Test
+    @DisplayName("Timeout ограничивает чтение тела после получения заголовков")
+    void responseBodyIsTimedOut() throws IOException {
+        CountDownLatch firstChunkSent = new CountDownLatch(1);
+        CountDownLatch releaseBody = new CountDownLatch(1);
+
+        replaceHandler("provider-a", exchange -> {
+            byte[] bytes = PROVIDER_A_RESPONSE.getBytes(StandardCharsets.UTF_8);
+
+            try (exchange) {
+                exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
+                exchange.sendResponseHeaders(200, bytes.length);
+
+                try (OutputStream output = exchange.getResponseBody()) {
+                    output.write(bytes, 0, 1);
+                    output.flush();
+                    firstChunkSent.countDown();
+
+                    try {
+                        if (releaseBody.await(5, TimeUnit.SECONDS)) {
+                            return;
+                        }
+                    } catch (InterruptedException exception) {
+                        Thread.currentThread().interrupt();
+                        throw new IOException("Test server was interrupted", exception);
+                    }
+
+                    output.write(bytes, 1, bytes.length - 1);
+                }
+            }
+        });
+
+        Path configPath = writeConfig(
+                2000, 0, provider("provider-a", "ok"), provider("provider-b", "ok"), provider("provider-c", "ok"));
+
+        try {
+            var result = createService().checkProduct(configPath, PRODUCT_ID);
+
+            assertEquals(0L, firstChunkSent.getCount());
+            assertTrue(result.isSuccessful());
+            assertEquals(2, result.successfulProviderCount());
+            assertEquals(
+                    List.of("provider-b", "provider-c"),
+                    result.offers().stream().map(offer -> offer.providerId()).toList());
+
+            assertEquals(1, result.providerErrors().size());
+
+            var error = result.providerErrors().getFirst();
+            assertEquals("provider-a", error.providerId());
+            assertTrue(error.message().contains("timed out"), error.message());
+        } finally {
+            releaseBody.countDown();
+        }
+    }
+
     private DealRadarService createService() {
         return new DealRadarService(
                 new JsonConfigLoader(objectMapper),
