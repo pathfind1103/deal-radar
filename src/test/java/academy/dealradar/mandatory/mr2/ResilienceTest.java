@@ -40,6 +40,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import picocli.CommandLine;
 
 /** Обязательные тесты: устойчивость к отказам партнёров. */
@@ -279,6 +281,37 @@ class ResilienceTest {
         } finally {
             releaseBody.countDown();
         }
+    }
+
+    @ParameterizedTest(name = "HTTP {0}, retryCount={1}")
+    @CsvSource({"400, 2", "404, 2", "500, 0"})
+    @DisplayName("Неповторяемые ошибки и нулевой retryCount не вызывают повторов")
+    void errorsAreNotRetried(int status, int retryCount) throws IOException {
+        AtomicInteger requests = new AtomicInteger();
+
+        replaceHandler("provider-a", exchange -> {
+            if (requests.incrementAndGet() == 1) {
+                respond(exchange, status, "{\"error\":\"request failed\"}");
+            } else {
+                respond(exchange, 200, PROVIDER_A_RESPONSE);
+            }
+        });
+
+        Path configPath = writeConfig(5000, retryCount, provider("provider-a", "ok"));
+
+        var result = createService().checkProduct(configPath, PRODUCT_ID);
+
+        assertEquals(1, requests.get());
+        assertFalse(result.isSuccessful());
+        assertEquals(0, result.successfulProviderCount());
+        assertTrue(result.offers().isEmpty());
+        assertTrue(result.bestOffer().isEmpty());
+
+        assertEquals(1, result.providerErrors().size());
+
+        var error = result.providerErrors().getFirst();
+        assertEquals("provider-a", error.providerId());
+        assertTrue(error.message().contains("HTTP " + status), error.message());
     }
 
     private DealRadarService createService() {
