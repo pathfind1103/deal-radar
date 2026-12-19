@@ -69,6 +69,18 @@ public class DealRadarService {
 
         AppConfig config = configLoader.load(configPath);
 
+        return checkProduct(config, productId);
+    }
+
+    public ProductCheckResult checkProduct(AppConfig config, String productId) throws IOException {
+        if (config == null) {
+            throw new IllegalArgumentException("App config must not be null");
+        }
+
+        if (productId == null || productId.isBlank()) {
+            throw new UserInputException("Product ID must not be null or blank");
+        }
+
         ProductConfig product = config.products().stream()
                 .filter(candidate -> candidate.id().equals(productId))
                 .findFirst()
