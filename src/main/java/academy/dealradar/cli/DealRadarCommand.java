@@ -15,11 +15,17 @@ import org.jspecify.annotations.Nullable;
 import picocli.CommandLine;
 
 /** Принимает параметры CLI и выводит результат поиска предложения. */
-@CommandLine.Command(name = "deal-radar", description = "Поиск лучшего предложения для товара")
+@CommandLine.Command(
+    name = "deal-radar",
+    description = "Поиск лучшего предложения для товара")
 public class DealRadarCommand implements Callable<Integer> {
 
     @Nullable
-    @CommandLine.Option(names = "--config", required = true, paramLabel = "<file>", description = "Путь к JSON-конфигу")
+    @CommandLine.Option(
+        names = "--config",
+        required = true,
+        paramLabel = "<file>",
+        description = "Путь к JSON-конфигу")
     private Path configPath;
 
     @Nullable

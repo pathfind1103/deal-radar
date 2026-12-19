@@ -3,7 +3,14 @@ package academy.dealradar.model;
 import java.net.URI;
 
 public record Offer(
-        String productId, String providerId, String title, Money price, URI url, boolean available, int deliveryDays) {
+        String productId,
+        String providerId,
+        String title,
+        Money price,
+        URI url,
+        boolean available,
+        int deliveryDays
+) {
     public Offer {
         if (productId == null || productId.isBlank()) {
             throw new IllegalArgumentException("Product ID must not be null or blank");

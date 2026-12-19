@@ -7,8 +7,12 @@ import java.util.Set;
 
 /** Настройки запросов, провайдеры и товары для проверки. */
 public record AppConfig(
-        long timeoutMs, int retryCount, String currency, List<ProviderConfig> providers, List<ProductConfig> products) {
-
+        long timeoutMs,
+        int retryCount,
+        String currency,
+        List<ProviderConfig> providers,
+        List<ProductConfig> products
+) {
     public AppConfig {
         if (timeoutMs <= 0) {
             throw new IllegalArgumentException("timeoutMs must be greater than zero");
