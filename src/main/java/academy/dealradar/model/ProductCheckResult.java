@@ -9,8 +9,7 @@ public record ProductCheckResult(
         List<Offer> offers,
         Optional<Offer> bestOffer,
         List<ProviderError> providerErrors,
-        int successfulProviderCount
-) {
+        int successfulProviderCount) {
     public ProductCheckResult {
         if (productId == null || productId.isBlank()) {
             throw new IllegalArgumentException("Product ID must not be null or blank");
