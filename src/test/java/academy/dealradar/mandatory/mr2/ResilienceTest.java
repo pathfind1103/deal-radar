@@ -9,11 +9,16 @@ import academy.dealradar.config.AppConfig;
 import academy.dealradar.config.JsonConfigLoader;
 import academy.dealradar.config.ProductConfig;
 import academy.dealradar.config.ProviderConfig;
+import academy.dealradar.history.PriceHistoryStore;
 import academy.dealradar.mock.MockPartnerServer;
+import academy.dealradar.notification.FileNotifier;
 import academy.dealradar.provider.ProviderAAdapter;
 import academy.dealradar.provider.ProviderBAdapter;
 import academy.dealradar.provider.ProviderCAdapter;
 import academy.dealradar.provider.ProviderHttpClient;
+import academy.dealradar.report.ReportWriter;
+import academy.dealradar.service.AlertService;
+import academy.dealradar.service.DealRadarApplicationService;
 import academy.dealradar.service.DealRadarService;
 import academy.dealradar.service.OfferSelector;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -28,6 +33,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -192,11 +198,23 @@ class ResilienceTest {
         StringWriter output = new StringWriter();
         StringWriter errors = new StringWriter();
 
-        CommandLine command = new CommandLine(new DealRadarCommand(service));
+        DealRadarApplicationService applicationService = new DealRadarApplicationService(
+                new JsonConfigLoader(objectMapper),
+                service,
+                new PriceHistoryStore(objectMapper),
+                new AlertService(),
+                Clock.systemUTC());
+
+        CommandLine command = new CommandLine(
+                new DealRadarCommand(applicationService, new ReportWriter(objectMapper), new FileNotifier()));
+
         command.setOut(new PrintWriter(output));
         command.setErr(new PrintWriter(errors));
 
-        int exitCode = command.execute("--config", configPath.toString(), "--product", PRODUCT_ID);
+        int exitCode = command.execute(
+                "--config", configPath.toString(),
+                "--product", PRODUCT_ID,
+                "--history-file", tempDir.resolve("history.jsonl").toString());
 
         assertEquals(0, exitCode);
         assertTrue(output.toString().contains("Провайдер: provider-c"));

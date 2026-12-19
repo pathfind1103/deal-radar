@@ -112,7 +112,10 @@ class ConfigAndProviderEdgeCasesTest {
         try {
             Path configPath = writeConfig(server.getAddress().getPort());
 
-            CliRunner.Result result = CliRunner.run("--config", configPath.toString(), "--product", PRODUCT_ID);
+            CliRunner.Result result = CliRunner.run(
+                    "--config", configPath.toString(),
+                    "--product", PRODUCT_ID,
+                    "--history-file", tempDir.resolve("history.jsonl").toString());
 
             assertEquals(1, result.exitCode(), result.toString());
             assertTrue(result.stderr().contains("HTTP " + status), result.toString());
