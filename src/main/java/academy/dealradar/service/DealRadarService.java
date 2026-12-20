@@ -10,9 +10,11 @@ import academy.dealradar.model.ProductCheckResult;
 import academy.dealradar.model.ProviderError;
 import academy.dealradar.provider.ProviderAdapter;
 import academy.dealradar.provider.ProviderHttpClient;
+import academy.dealradar.provider.ProviderTimeBudget;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
@@ -73,6 +75,12 @@ public class DealRadarService {
     }
 
     public ProductCheckResult checkProduct(AppConfig config, String productId) throws IOException {
+        return checkProduct(config, productId, Map.of());
+    }
+
+    public ProductCheckResult checkProduct(
+            AppConfig config, String productId, Map<String, ProviderTimeBudget> providerBudgets) throws IOException {
+
         if (config == null) {
             throw new IllegalArgumentException("App config must not be null");
         }
@@ -81,15 +89,27 @@ public class DealRadarService {
             throw new UserInputException("Product ID must not be null or blank");
         }
 
+        if (providerBudgets == null) {
+            throw new IllegalArgumentException("Provider budgets must not be null");
+        }
+
         ProductConfig product = config.products().stream()
                 .filter(candidate -> candidate.id().equals(productId))
                 .findFirst()
                 .orElseThrow(() -> new UserInputException("Unknown product: %s".formatted(productId)));
 
-        List<Callable<List<Offer>>> tasks = createTasks(config, product.id());
+        Map<String, Callable<List<Offer>>> tasks = createTasks(config, product.id(), providerBudgets);
 
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
-            List<Future<List<Offer>>> futures = executor.invokeAll(tasks);
+            List<Future<List<Offer>>> taskResults = executor.invokeAll(tasks.values());
+
+            Map<String, Future<List<Offer>>> futures = new LinkedHashMap<>();
+            int index = 0;
+
+            for (String providerId : tasks.keySet()) {
+                futures.put(providerId, taskResults.get(index));
+                index++;
+            }
 
             return collectResults(product.id(), config, futures);
         } catch (InterruptedException exception) {
@@ -98,13 +118,20 @@ public class DealRadarService {
         }
     }
 
-    private List<Callable<List<Offer>>> createTasks(AppConfig config, String productId) {
-        List<Callable<List<Offer>>> tasks = new ArrayList<>(config.providers().size());
+    private Map<String, Callable<List<Offer>>> createTasks(
+            AppConfig config, String productId, Map<String, ProviderTimeBudget> providerBudgets) {
+
+        Map<String, Callable<List<Offer>>> tasks = new LinkedHashMap<>();
 
         for (ProviderConfig provider : config.providers()) {
             ProviderAdapter adapter = requireAdapter(provider.id());
+            @Nullable ProviderTimeBudget budget = providerBudgets.get(provider.id());
 
-            tasks.add(() -> fetchProviderOffers(provider, adapter, productId, config));
+            if (budget != null && budget.isExhausted()) {
+                continue;
+            }
+
+            tasks.put(provider.id(), () -> fetchProviderOffers(provider, adapter, productId, config, budget));
         }
 
         return tasks;
@@ -121,11 +148,17 @@ public class DealRadarService {
     }
 
     private List<Offer> fetchProviderOffers(
-            ProviderConfig provider, ProviderAdapter adapter, String productId, AppConfig config) throws IOException {
+            ProviderConfig provider,
+            ProviderAdapter adapter,
+            String productId,
+            AppConfig config,
+            @Nullable ProviderTimeBudget budget)
+            throws IOException {
 
         LOG.info("Requesting offers for product '{}' from provider '{}'", productId, provider.id());
 
-        String body = providerHttpClient.fetchOffers(provider, productId, config.timeoutMs(), config.retryCount());
+        String body =
+                providerHttpClient.fetchOffers(provider, productId, config.timeoutMs(), config.retryCount(), budget);
 
         List<Offer> offers = adapter.adapt(body, productId, provider.id());
 
@@ -134,18 +167,26 @@ public class DealRadarService {
         return offers;
     }
 
-    private ProductCheckResult collectResults(String productId, AppConfig config, List<Future<List<Offer>>> futures)
-            throws InterruptedException {
+    private ProductCheckResult collectResults(
+            String productId, AppConfig config, Map<String, Future<List<Offer>>> futures) throws InterruptedException {
 
         List<Offer> offers = new ArrayList<>();
         List<ProviderError> providerErrors = new ArrayList<>();
         int successfulProviderCount = 0;
 
-        for (int index = 0; index < futures.size(); index++) {
-            String providerId = config.providers().get(index).id();
+        for (ProviderConfig provider : config.providers()) {
+            String providerId = provider.id();
+            @Nullable Future<List<Offer>> future = futures.get(providerId);
+
+            if (future == null) {
+                providerErrors.add(new ProviderError(
+                        providerId,
+                        "Total HTTP time budget exhausted for provider '%s'; request skipped".formatted(providerId)));
+                continue;
+            }
 
             try {
-                offers.addAll(futures.get(index).get());
+                offers.addAll(future.get());
                 successfulProviderCount++;
             } catch (ExecutionException exception) {
                 providerErrors.add(toProviderError(providerId, exception));

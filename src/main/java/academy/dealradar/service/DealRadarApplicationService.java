@@ -3,6 +3,7 @@ package academy.dealradar.service;
 import academy.dealradar.config.AppConfig;
 import academy.dealradar.config.JsonConfigLoader;
 import academy.dealradar.config.ProductConfig;
+import academy.dealradar.config.ProviderConfig;
 import academy.dealradar.exception.UserInputException;
 import academy.dealradar.history.PriceHistoryEntry;
 import academy.dealradar.history.PriceHistoryStore;
@@ -11,11 +12,13 @@ import academy.dealradar.model.Money;
 import academy.dealradar.model.Offer;
 import academy.dealradar.model.ProductCheckResult;
 import academy.dealradar.model.RunReport;
+import academy.dealradar.provider.ProviderTimeBudget;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.jspecify.annotations.Nullable;
@@ -64,18 +67,31 @@ public class DealRadarApplicationService {
     }
 
     public RunReport checkProduct(Path configPath, String productId, Path historyPath) throws IOException {
+        return checkProduct(configPath, productId, historyPath, null);
+    }
+
+    public RunReport checkProduct(Path configPath, String productId, Path historyPath, @Nullable Long providerBudgetMs)
+            throws IOException {
+
         if (productId == null || productId.isBlank()) {
             throw new UserInputException("Product ID must not be null or blank");
         }
 
-        return check(configPath, productId, historyPath);
+        return check(configPath, productId, historyPath, providerBudgetMs);
     }
 
     public RunReport checkAll(Path configPath, Path historyPath) throws IOException {
-        return check(configPath, null, historyPath);
+        return checkAll(configPath, historyPath, null);
     }
 
-    private RunReport check(Path configPath, @Nullable String productId, Path historyPath) throws IOException {
+    public RunReport checkAll(Path configPath, Path historyPath, @Nullable Long providerBudgetMs) throws IOException {
+
+        return check(configPath, null, historyPath, providerBudgetMs);
+    }
+
+    private RunReport check(
+            Path configPath, @Nullable String productId, Path historyPath, @Nullable Long providerBudgetMs)
+            throws IOException {
 
         if (historyPath == null) {
             throw new IllegalArgumentException("History path must not be null");
@@ -85,6 +101,7 @@ public class DealRadarApplicationService {
         AppConfig config = configLoader.load(configPath);
         List<ProductConfig> products = selectProducts(config, productId);
 
+        Map<String, ProviderTimeBudget> providerBudgets = createProviderBudgets(config, providerBudgetMs);
         Map<String, Money> previousPrices = historyStore.readLatestPrices(historyPath, config.currency());
 
         List<ProductCheckResult> results = new ArrayList<>(products.size());
@@ -92,7 +109,7 @@ public class DealRadarApplicationService {
         List<PriceHistoryEntry> historyEntries = new ArrayList<>(products.size());
 
         for (ProductConfig product : products) {
-            ProductCheckResult result = dealRadarService.checkProduct(config, product.id());
+            ProductCheckResult result = dealRadarService.checkProduct(config, product.id(), providerBudgets);
 
             results.add(result);
 
@@ -114,6 +131,27 @@ public class DealRadarApplicationService {
         historyStore.append(historyPath, historyEntries);
 
         return report;
+    }
+
+    private static Map<String, ProviderTimeBudget> createProviderBudgets(
+            AppConfig config, @Nullable Long providerBudgetMs) {
+
+        if (providerBudgetMs == null) {
+            return Map.of();
+        }
+
+        Map<String, ProviderTimeBudget> budgets = new HashMap<>();
+
+        try {
+            for (ProviderConfig provider : config.providers()) {
+                budgets.put(provider.id(), new ProviderTimeBudget(providerBudgetMs));
+            }
+        } catch (IllegalArgumentException exception) {
+            throw new UserInputException(
+                    "Invalid provider time budget: %s".formatted(exception.getMessage()), exception);
+        }
+
+        return Map.copyOf(budgets);
     }
 
     private static List<ProductConfig> selectProducts(AppConfig config, @Nullable String productId) {

@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.jspecify.annotations.Nullable;
 
-/** Выполняет HTTP-запросы к провайдерам с ограниченным числом повторов. */
+/** Выполняет HTTP-запросы с ограничением времени и числа повторов. */
 public class ProviderHttpClient {
 
     private static final int HTTP_SUCCESS_MIN = 200;
@@ -38,16 +38,20 @@ public class ProviderHttpClient {
     public String fetchOffers(ProviderConfig provider, String productId, long timeoutMs, int retryCount)
             throws IOException {
 
+        return fetchOffers(provider, productId, timeoutMs, retryCount, null);
+    }
+
+    public String fetchOffers(
+            ProviderConfig provider,
+            String productId,
+            long timeoutMs,
+            int retryCount,
+            @Nullable ProviderTimeBudget budget)
+            throws IOException {
+
         validateArguments(provider, productId, timeoutMs, retryCount);
 
         URI uri = buildRequestUri(provider.url(), productId);
-
-        HttpRequest request = HttpRequest.newBuilder(uri)
-                .timeout(Duration.ofMillis(timeoutMs))
-                .header("Accept", "application/json")
-                .GET()
-                .build();
-
         int retriesRemaining = retryCount;
 
         while (true) {
@@ -55,7 +59,7 @@ public class ProviderHttpClient {
                 throw new IOException("Request to provider '%s' was interrupted".formatted(provider.id()));
             }
 
-            HttpResponse<String> response = sendRequest(request, provider.id(), timeoutMs);
+            HttpResponse<String> response = sendRequest(uri, provider.id(), timeoutMs, budget);
             int status = response.statusCode();
 
             if (status >= HTTP_SUCCESS_MIN && status <= HTTP_SUCCESS_MAX) {
@@ -71,7 +75,6 @@ public class ProviderHttpClient {
     }
 
     private static void validateArguments(ProviderConfig provider, String productId, long timeoutMs, int retryCount) {
-
         if (provider == null) {
             throw new IllegalArgumentException("Provider must not be null");
         }
@@ -89,19 +92,48 @@ public class ProviderHttpClient {
         }
     }
 
-    private HttpResponse<String> sendRequest(HttpRequest request, String providerId, long timeoutMs)
-            throws IOException {
+    private HttpResponse<String> sendRequest(
+            URI uri, String providerId, long timeoutMs, @Nullable ProviderTimeBudget budget) throws IOException {
+
+        long timeoutNanos =
+                budget == null ? TimeUnit.MILLISECONDS.toNanos(timeoutMs) : budget.attemptTimeoutNanos(timeoutMs);
+
+        if (timeoutNanos <= 0) {
+            throw new HttpTimeoutException("Total HTTP time budget exhausted for provider '%s'".formatted(providerId));
+        }
+
+        HttpRequest request = HttpRequest.newBuilder(uri)
+                .timeout(Duration.ofNanos(timeoutNanos))
+                .header("Accept", "application/json")
+                .GET()
+                .build();
+
+        long startedAt = System.nanoTime();
+
+        try {
+            return awaitResponse(request, providerId, timeoutNanos, startedAt);
+        } finally {
+            if (budget != null) {
+                budget.consume(System.nanoTime() - startedAt);
+            }
+        }
+    }
+
+    private HttpResponse<String> awaitResponse(
+            HttpRequest request, String providerId, long timeoutNanos, long startedAt) throws IOException {
 
         CompletableFuture<HttpResponse<String>> future =
                 httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
 
         try {
-            return future.get(timeoutMs, TimeUnit.MILLISECONDS);
+            long elapsedNanos = System.nanoTime() - startedAt;
+            long waitNanos = Math.max(0L, timeoutNanos - elapsedNanos);
+
+            return future.get(waitNanos, TimeUnit.NANOSECONDS);
         } catch (TimeoutException exception) {
             future.cancel(true);
 
-            throw new HttpTimeoutException(
-                    "Request to provider '%s' timed out after %d ms".formatted(providerId, timeoutMs));
+            throw new HttpTimeoutException("Request to provider '%s' timed out".formatted(providerId));
         } catch (InterruptedException exception) {
             future.cancel(true);
             Thread.currentThread().interrupt();

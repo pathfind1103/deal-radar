@@ -43,6 +43,13 @@ public class DealRadarCommand implements Callable<Integer> {
     private Path historyPath = Path.of(DEFAULT_HISTORY_FILE);
 
     @Nullable
+    @CommandLine.Option(
+            names = "--provider-budget-ms",
+            paramLabel = "<ms>",
+            description = "Общий лимит HTTP-времени каждого провайдера на весь запуск, мс")
+    private Long providerBudgetMs;
+
+    @Nullable
     @CommandLine.Option(names = "--json-report", paramLabel = "<file>", description = "Сохранить JSON-отчёт")
     private Path jsonReportPath;
 
@@ -104,7 +111,7 @@ public class DealRadarCommand implements Callable<Integer> {
         RunReport report;
 
         if (selected.all) {
-            report = service.checkAll(path, historyPath);
+            report = service.checkAll(path, historyPath, providerBudgetMs);
         } else {
             @Nullable String requestedProductId = selected.productId;
 
@@ -112,7 +119,7 @@ public class DealRadarCommand implements Callable<Integer> {
                 throw new UserInputException("Product ID must not be null or blank");
             }
 
-            report = service.checkProduct(path, requestedProductId, historyPath);
+            report = service.checkProduct(path, requestedProductId, historyPath, providerBudgetMs);
         }
 
         printReport(report);
